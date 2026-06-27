@@ -1,0 +1,41 @@
+version: '3.8'
+
+services:
+  master:
+    build:
+      context: .
+      dockerfile: Dockerfile.master
+    ports:
+      - "5882:5882"
+    environment:
+      - WORKERS_URLS=http://worker1:5883,http://worker2:5884,http://worker3:5885
+    networks:
+      - ga-net
+
+  worker1:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    command: ["--port", "5883"]
+    networks:
+      - ga-net
+
+  worker2:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    command: ["--port", "5884"]
+    networks:
+      - ga-net
+
+  worker3:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    command: ["--port", "5885"]
+    networks:
+      - ga-net
+
+networks:
+  ga-net:
+    driver: bridge

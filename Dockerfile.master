@@ -1,0 +1,5 @@
+FROM alpine:latest AS runner
+WORKDIR /app
+COPY zig-out/bin/master /app/master
+EXPOSE 5882
+CMD ["./master"]

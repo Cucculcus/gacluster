@@ -1,0 +1,63 @@
+# Zig build artifacts
+zig-cache/
+zig-out/
+.zig-cache/
+.zig-out/
+
+# Build directory (if used)
+build/
+
+# Dependency artifacts (if you vendor dependencies)
+deps/
+libs/
+
+# Compiled binaries (if placed in root)
+*.exe
+*.o
+*.obj
+*.dll
+*.so
+*.dylib
+*.a
+*.lib
+
+# Debug symbols
+*.pdb
+*.dSYM/
+
+# IDE/Editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Environment files (sensitive data)
+.env
+.env.local
+.env.*.local
+
+# Docker files that may be generated
+docker-compose.override.yml
+.dockerignore
+
+# Test coverage / reports
+coverage/
+*.profdata
+*.profraw
+
+# Temporary files
+tmp/
+temp/
+*.log
+*.tmp
+
+# OS specific
+*.pid
+*.lock
+
+# Zig-specific temporary files (if any)
+*.zir
+*.wasm

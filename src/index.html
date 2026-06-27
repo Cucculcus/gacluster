@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Логистическая Сеть</title>
+    <style>
+        body {
+            margin: 0; padding: 0; overflow: hidden;
+            background-color: #0d1117; font-family: 'Segoe UI', system-ui, sans-serif; color: #c9d1d9;
+        }
+        #controls {
+            position: absolute; top: 20px; left: 20px;
+            background: rgba(22, 27, 34, 0.95); padding: 20px;
+            border-radius: 12px; box-shadow: 0 15px 35px rgba(0,0,0,0.6);
+            z-index: 10; border: 1px solid #30363d; width: 300px;
+            backdrop-filter: blur(10px);
+        }
+        .btn-upload {
+            position: relative; overflow: hidden; display: block;
+            background: #238636; color: #ffffff; padding: 12px;
+            border-radius: 6px; cursor: pointer; font-weight: bold;
+            margin-bottom: 15px; text-align: center; transition: background 0.2s;
+        }
+        .btn-upload:hover { background: #2ea44f; }
+        .btn-upload input[type=file] { position: absolute; left: 0; top: 0; opacity: 0; cursor: pointer; }
+        
+        .zoom-actions { display: flex; gap: 10px; margin-bottom: 15px; }
+        .btn-zoom {
+            flex: 1; background: #21262d; color: #c9d1d9; border: 1px solid #30363d;
+            padding: 8px; border-radius: 6px; font-size: 18px; font-weight: bold; cursor: pointer;
+        }
+        .btn-zoom:hover { background: #30363d; }
+        #stats { font-size: 13px; color: #8b949e; line-height: 1.6; background: #161b22; padding: 12px; border-radius: 6px; border: 1px solid #30363d; }
+        #legend { margin-top: 15px; padding-top: 15px; border-top: 1px solid #30363d; }
+        .legend-item { display: flex; align-items: center; margin-bottom: 10px; font-size: 13px; }
+        .legend-color { width: 12px; height: 12px; border-radius: 3px; margin-right: 12px; flex-shrink: 0; }
+        canvas { display: block; cursor: grab; }
+        canvas:active { cursor: grabbing; }
+        
+        #tooltip {
+            position: absolute; background: #161b22;
+            border: 1px solid #58a6ff; padding: 12px; border-radius: 8px;
+            font-size: 12px; color: #c9d1d9; pointer-events: none; display: none;
+            box-shadow: 0 8px 20px rgba(0,0,0,0.7); z-index: 100; line-height: 1.5;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="controls">
+        <div class="btn-upload">
+            Загрузить Big Data JSON
+            <input type="file" id="fileInput" accept=".json">
+        </div>
+        <div class="zoom-actions">
+            <button class="btn-zoom" id="zoomIn">+</button>
+            <button class="btn-zoom" id="zoomOut">−</button>
+        </div>
+        <div id="stats">Ожидание загрузки Big Data датасета...</div>
+        <div id="legend">
+            <div class="legend-item">
+                <div class="legend-color" style="background: #f85149; box-shadow: 0 0 6px #f85149;"></div>
+                <span>Распределительные центры (80)</span>
+            </div>
+            <div class="legend-item">
+                <div class="legend-color" style="background: #1f6feb; border-radius: 50%; box-shadow: 0 0 6px #1f6feb;"></div>
+                <span>Пункты выдачи ПВЗ (2500)</span>
+            </div>
+            <div class="legend-item">
+                <div style="width: 14px; height: 1px; background: #21262d; margin-right: 12px;"></div>
+                <span>Статическая сеть дорог</span>
+            </div>
+        </div>
+    </div>
+
+    <div id="tooltip"></div>
+    <canvas id="mapCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('mapCanvas');
+        const ctx = canvas.getContext('2d');
+        const fileInput = document.getElementById('fileInput');
+        const statsDiv = document.getElementById('stats');
+        const tooltip = document.getElementById('tooltip');
+
+        let dataset = null;
+        let nodesMap = {};
+        let transform = { x: 0, y: 0, zoom: 1.0 };
+        let initialZoom = 0.001;
+        let isDragging = false;
+        let dragStart = { x: 0, y: 0 };
+        let hoveredObject = null;
+
+        function resizeCanvas() {
+            canvas.width = window.innerWidth; canvas.height = window.innerHeight; draw();
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        fileInput.addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+            statsDiv.innerHTML = "Parsing Big Data JSON... Пожалуйста, подождите.";
+            const reader = new FileReader();
+            reader.onload = function(evt) {
+                try {
+                    dataset = JSON.parse(evt.target.result);
+                    nodesMap = {};
+                    dataset.warehouses.forEach(w => { nodesMap[w.id] = { ...w, type: 'warehouse' }; });
+                    dataset.customers.forEach(c => { nodesMap[c.id] = { ...c, type: 'customer' }; });
+
+                    statsDiv.innerHTML = `
+                        <strong>Склады (Потенциальные):</strong> ${dataset.metadata.total_warehouses}<br>
+                        <strong>Точки ПВЗ сети:</strong> ${dataset.metadata.total_customers_pvz}<br>
+                        <strong>Общий спрос:</strong> ${dataset.metadata.total_demand.toLocaleString()} ед.<br>
+                        <strong>Размер матрицы:</strong> ${(dataset.metadata.total_warehouses * dataset.metadata.total_customers_pvz).toLocaleString()} связей
+                    `;
+                    autoCenter(); draw();
+                } catch (err) { alert('Ошибка обработки файла: ' + err.message); }
+            };
+            reader.readAsText(file);
+        });
+
+        function autoCenter() {
+            if (!dataset) return;
+            let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+            Object.values(nodesMap).forEach(p => {
+                if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
+                if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y;
+            });
+            const w = maxX - minX; const h = maxY - minY;
+            const zoomX = canvas.width / (w || 1);
+            const zoomY = canvas.height / (h || 1);
+            
+            transform.zoom = Math.min(zoomX, zoomY) * 0.95; 
+            initialZoom = transform.zoom; 
+
+            transform.x = canvas.width / 2 - (minX + w / 2) * transform.zoom;
+            transform.y = canvas.height / 2 - (minY + h / 2) * transform.zoom;
+        }
+
+        function draw() {
+            ctx.fillStyle = '#0d1117'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+            if (!dataset) return;
+
+            ctx.save();
+            ctx.translate(transform.x, transform.y);
+            ctx.scale(transform.zoom, transform.zoom);
+
+            const radiusPVZ = 2.5 / transform.zoom;
+            const sizeWarehouse = 7.0 / transform.zoom;
+            const roadWidth = 0.7 / transform.zoom;
+
+            // 1. ОТРИСОВКА СЕТИ ДОРОГ
+            ctx.beginPath();
+            ctx.strokeStyle = '#21262d';
+            ctx.lineWidth = roadWidth;
+            dataset.roads.forEach(r => {
+                const n1 = nodesMap[r.from];
+                const n2 = nodesMap[r.to];
+                if (n1 && n2) {
+                    ctx.moveTo(n1.x, n1.y);
+                    ctx.lineTo(n2.x, n2.y);
+                }
+            });
+            ctx.stroke();
+
+            dataset.customers.forEach(c => {
+                ctx.beginPath();
+                ctx.arc(c.x, c.y, radiusPVZ, 0, 2 * Math.PI);
+                if (hoveredObject && hoveredObject.type === 'customer' && hoveredObject.id === c.id) {
+                    ctx.fillStyle = '#ffffff'; 
+                } else {
+                    ctx.fillStyle = '#1f6feb';
+                }
+                ctx.fill();
+            });
+
+            dataset.warehouses.forEach(w => {
+                ctx.beginPath();
+                ctx.rect(w.x - sizeWarehouse/2, w.y - sizeWarehouse/2, sizeWarehouse, sizeWarehouse);
+                if (hoveredObject && hoveredObject.type === 'warehouse' && hoveredObject.id === w.id) {
+                    ctx.fillStyle = '#ffffff';
+                    ctx.strokeStyle = '#f85149';
+                    ctx.lineWidth = 2.0 / transform.zoom;
+                } else {
+                    ctx.fillStyle = '#f85149';
+                    ctx.strokeStyle = '#ffffff';
+                    ctx.lineWidth = 0.8 / transform.zoom;
+                }
+                ctx.fill();
+                ctx.stroke();
+            });
+
+            ctx.restore();
+        }
+
+        function applyZoom(zoomFactor, centerX, centerY) {
+            if (!dataset) return;
+            let newZoom = transform.zoom * zoomFactor;
+            
+            newZoom = Math.max(initialZoom, Math.min(1000.0, newZoom));
+            
+            const graphX = (centerX - transform.x) / transform.zoom;
+            const graphY = (centerY - transform.y) / transform.zoom;
+            transform.zoom = newZoom;
+            transform.x = centerX - graphX * transform.zoom;
+            transform.y = centerY - graphY * transform.zoom;
+            draw();
+        }
+
+        document.getElementById('zoomIn').addEventListener('click', () => applyZoom(1.5, canvas.width/2, canvas.height/2));
+        document.getElementById('zoomOut').addEventListener('click', () => applyZoom(1/1.5, canvas.width/2, canvas.height/2));
+        
+        canvas.addEventListener('mousedown', function(e) {
+            isDragging = true; dragStart.x = e.clientX - transform.x; dragStart.y = e.clientY - transform.y;
+            canvas.style.cursor = 'grabbing';
+        });
+
+        window.addEventListener('mousemove', function(e) {
+            if (isDragging) {
+                transform.x = e.clientX - dragStart.x; transform.y = e.clientY - dragStart.y; draw();
+                tooltip.style.display = 'none';
+                return;
+            }
+            if (!dataset) return;
+
+            const rect = canvas.getBoundingClientRect();
+            const graphMouseX = (e.clientX - rect.left - transform.x) / transform.zoom;
+            const graphMouseY = (e.clientY - rect.top - transform.y) / transform.zoom;
+
+            let found = null;
+            const radiusClick = Math.max(8, 12 / transform.zoom);
+
+            for (let nid in nodesMap) {
+                let n = nodesMap[nid];
+                if (Math.hypot(graphMouseX - n.x, graphMouseY - n.y) < radiusClick) {
+                    found = n;
+                    break;
+                }
+            }
+
+            if (found) {
+                if (!hoveredObject || hoveredObject.id !== found.id) {
+                    hoveredObject = found;
+                    draw();
+                }
+                tooltip.style.display = 'block';
+                tooltip.style.left = (e.clientX + 15) + 'px';
+                tooltip.style.top = (e.clientY + 15) + 'px';
+                
+                if (found.type === 'warehouse') {
+                    tooltip.innerHTML = `
+                        <strong style="color:#f85149; font-size:13px;">Логистический хаб</strong><br>
+                        <b>ID:</b> ${found.id}<br>
+                        <b>Координаты:</b> [${Math.round(found.x)}, ${Math.round(found.y)}]<br>
+                        <b>Вместимость:</b> ${found.capacity} паллет<br>
+                        <b>Расходы на открытие:</b> ${found.setup_cost.toLocaleString()} ₽
+                    `;
+                } else {
+                    tooltip.innerHTML = `
+                        <strong style="color:#58a6ff; font-size:13px;">Пункт выдачи (ПВЗ)</strong><br>
+                        <b>ID:</b> ${found.id}<br>
+                        <b>Координаты:</b> [${Math.round(found.x)}, ${Math.round(found.y)}]<br>
+                        <b>Спрос:</b> <span style="color:#56d364;font-weight:bold;">${found.demand} ед.</span><br>
+                        <b>Ближайший хаб:</b> ${found.assigned_warehouse}
+                    `;
+                }
+            } else {
+                if (hoveredObject) { hoveredObject = null; draw(); }
+                tooltip.style.display = 'none';
+            }
+        });
+
+        window.addEventListener('mouseup', function() { isDragging = false; canvas.style.cursor = 'grab'; });
+        canvas.addEventListener('wheel', function(e) {
+            e.preventDefault();
+            applyZoom(e.deltaY < 0 ? 1.15 : (1 / 1.15), e.clientX, e.clientY);
+        }, { passive: false });
+    </script>
+</body>
+</html>

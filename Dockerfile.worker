@@ -1,0 +1,5 @@
+FROM alpine:latest AS runner
+WORKDIR /app
+COPY zig-out/bin/worker /app/worker
+EXPOSE 5883
+ENTRYPOINT ["./worker"]
